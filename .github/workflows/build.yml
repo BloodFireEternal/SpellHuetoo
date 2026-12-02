@@ -1,0 +1,64 @@
+name: Build SpellHue
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      VCPKG_DEFAULT_TRIPLET: x64-windows-static-md
+      VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static-md
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}\\vcpkg-cache,readwrite"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make cache folder
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\vcpkg-cache" | Out-Null
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}\vcpkg-cache
+          key: vcpkg-alandtse-v1
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Write vcpkg config
+        shell: pwsh
+        run: |
+          $sha = (git -C $env:VCPKG_INSTALLATION_ROOT rev-parse HEAD).Trim()
+          $cfg = @{ "default-registry" = @{ kind = "git"; repository = "https://github.com/microsoft/vcpkg"; baseline = $sha } }
+          $cfg | ConvertTo-Json -Depth 6 | Set-Content -Path vcpkg-configuration.json -Encoding utf8
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Package mod
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem -Path build -Recurse -Filter SpellHue.dll | Select-Object -First 1
+          if (-not $dll) { throw "SpellHue.dll was not produced" }
+          New-Item -ItemType Directory -Force -Path "package/Data/SKSE/Plugins" | Out-Null
+          Copy-Item $dll.FullName "package/Data/SKSE/Plugins/SpellHue.dll"
+          if (Test-Path "textures") { Copy-Item -Recurse "textures" "package/Data/textures" }
+          Compress-Archive -Path "package/*" -DestinationPath "SpellHue_mod.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpellHue_mod
+          path: SpellHue_mod.zip
+      - name: Publish DLL to the latest-build branch
+        shell: pwsh
+        run: |
+          $dll = "package/Data/SKSE/Plugins/SpellHue.dll"
+          git config --global user.name "build"
+          git config --global user.email "build@users.noreply.github.com"
+          $sha = (git rev-parse --short HEAD)
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/pub" | Out-Null
+          Copy-Item $dll "$env:RUNNER_TEMP/pub/SpellHue.dll"
+          Set-Content "$env:RUNNER_TEMP/pub/BUILD.txt" "commit $sha"
+          git checkout --orphan latest-build
+          git rm -rf . | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/pub/*" .
+          git add SpellHue.dll BUILD.txt
+          git commit -m "DLL built from $sha"
+          git push --force origin latest-build
