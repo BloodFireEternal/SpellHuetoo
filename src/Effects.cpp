@@ -942,7 +942,10 @@ namespace effects
 						std::string lowName = node->name.c_str() ? node->name.c_str() : "";
 						for (auto& ch : lowName) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 						const bool ours = lowName.find("fireboltimpact") != std::string::npos || lowName.find("mpsfirelg01") != std::string::npos ||
-							lowName.find("fireball") != std::string::npos || lowName.find("fireboltfire") != std::string::npos;
+							lowName.find("fireball") != std::string::npos || lowName.find("fireboltfire") != std::string::npos ||
+							lowName.find("flamesfire") != std::string::npos || lowName.find("firestorm") != std::string::npos ||
+							lowName.find("mpsfiresmall") != std::string::npos || lowName.find("firesmsmoke") != std::string::npos ||
+							lowName.find("firelgsmoke") != std::string::npos;
 						bool closeBy = false;
 						if (mps && !g_mpsRestore && deg != 0.f)
 							for (auto& e : mps->GetMasterParticleSystemRuntimeData().emitterObjs) {
@@ -955,7 +958,10 @@ namespace effects
 							if (seenNear.insert(lowName).second) logger::info("SpellHue: spell fire is using particle system '{}'", node->name.c_str());
 						}
 						const bool isTorchy = lowName.find("torch") != std::string::npos || lowName.find("candle") != std::string::npos ||
-							lowName.find("static") != std::string::npos || lowName.find("oil") != std::string::npos;
+							lowName.find("static") != std::string::npos || lowName.find("oil") != std::string::npos ||
+							lowName.find("enbl_") == 0 || lowName.find("brazier") != std::string::npos || lowName.find("spider") != std::string::npos ||
+							lowName.find("blood") != std::string::npos || lowName.find("motes") != std::string::npos ||
+							lowName.find("forest") != std::string::npos || lowName.find("smoke") != std::string::npos && lowName.find("fire") == std::string::npos;
 						if (mps && ((ours || (closeBy && !isTorchy)) || g_mpsRestore) && (deg != 0.f || g_mpsRestore)) {
 							static int plog = 0;
 							for (auto* p : mps->GetMasterParticleSystemRuntimeData().particles) {
@@ -1138,7 +1144,7 @@ namespace effects
 				for (;;) {
 					std::this_thread::sleep_for(100ms);
 					static const bool sceneScan = cfg::Flag("SceneScan", true);
-					const bool scan = sceneScan && (++tick % 2 == 0);
+					const bool scan = sceneScan;  // every tick: shortens the orange flash before the hue lands
 					if (auto* t = SKSE::GetTaskInterface())
 						t->AddTask([scan] {
 							SweepAll();
