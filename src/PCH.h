@@ -4,6 +4,8 @@
 #include "SKSE/SKSE.h"
 
 #include <algorithm>
+#include <cstring>
+#include <map>
 #include <chrono>
 #include <cmath>
 #include <cctype>
