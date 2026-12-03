@@ -61,7 +61,7 @@ namespace chain
 			Shader("hit shader", d.effectShader);
 			Shader("enchant shader", d.enchantShader);
 			if (d.light) logger::info("SpellHue chain:   light {}", Id(d.light));
-			if (mg->hitVisuals) logger::info("SpellHue chain:   hit visuals {}", Id(mg->hitVisuals));
+			if (d.hitVisuals) logger::info("SpellHue chain:   hit visuals {}", Id(d.hitVisuals));
 			if (d.projectileBase) {
 				auto* p = d.projectileBase;
 				logger::info("SpellHue chain:   projectile {} model '{}'", Id(p), p->GetModel() ? p->GetModel() : "");

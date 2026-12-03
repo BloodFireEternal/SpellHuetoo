@@ -877,7 +877,7 @@ namespace effects
 	}
 
 		// Catch-all for effects that the hooks above can't see (the splash where a spell ends is built from
-		// pieces that attach to the scene later): while a hued cast is recent, look through the scene near
+		// pieces that attach to the scene later): while a hued cast is recent, look through the scene closeBy
 		// the player for fire/flame effect meshes and give them the hue too.
 		bool LooksLikeFire(const char* p)
 		{
@@ -893,7 +893,7 @@ namespace effects
 		float g_scanRadius = 3500.f;   // only meshes this close to the scan centre are touched
 		bool g_mpsRestore = false;     // true: put the shared fire-spell particle pieces back to normal
 		bool g_mpsDirty = false;
-		bool g_ignoreKnown = false;    // true: don't skip meshes seen before (used near our own impacts)
+		bool g_ignoreKnown = false;    // true: don't skip meshes seen before (used closeBy our own impacts)
 
 		void ScanNode(RE::NiAVObject* n, const RE::NiPoint3& center, float deg, int depth, int& budget)
 		{
@@ -943,20 +943,20 @@ namespace effects
 						for (auto& ch : lowName) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 						const bool ours = lowName.find("fireboltimpact") != std::string::npos || lowName.find("mpsfirelg01") != std::string::npos ||
 							lowName.find("fireball") != std::string::npos || lowName.find("fireboltfire") != std::string::npos;
-						bool near = false;
+						bool closeBy = false;
 						if (mps && !g_mpsRestore && deg != 0.f)
 							for (auto& e : mps->GetMasterParticleSystemRuntimeData().emitterObjs) {
 								if (!e) continue;
 								const auto dd = e->world.translate - center;
-								if (dd.x * dd.x + dd.y * dd.y + dd.z * dd.z < g_scanRadius * g_scanRadius) { near = true; break; }
+								if (dd.x * dd.x + dd.y * dd.y + dd.z * dd.z < g_scanRadius * g_scanRadius) { closeBy = true; break; }
 							}
-						if (near) {
+						if (closeBy) {
 							static std::set<std::string> seenNear;
 							if (seenNear.insert(lowName).second) logger::info("SpellHue: spell fire is using particle system '{}'", node->name.c_str());
 						}
 						const bool isTorchy = lowName.find("torch") != std::string::npos || lowName.find("candle") != std::string::npos ||
 							lowName.find("static") != std::string::npos || lowName.find("oil") != std::string::npos;
-						if (mps && ((ours || (near && !isTorchy)) || g_mpsRestore) && (deg != 0.f || g_mpsRestore)) {
+						if (mps && ((ours || (closeBy && !isTorchy)) || g_mpsRestore) && (deg != 0.f || g_mpsRestore)) {
 							static int plog = 0;
 							for (auto* p : mps->GetMasterParticleSystemRuntimeData().particles) {
 								if (!p) continue;
@@ -986,7 +986,7 @@ namespace effects
 			}
 		}
 
-		// Remember every fire mesh near the player right now, so the scan after a cast only touches
+		// Remember every fire mesh closeBy the player right now, so the scan after a cast only touches
 		// meshes the cast itself created.
 		void SnapshotFire()
 		{
