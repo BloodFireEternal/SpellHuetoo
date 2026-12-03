@@ -803,11 +803,10 @@ namespace effects
 			static int logged = 0;
 			const int step = (static_cast<int>(std::lround(deg / 5.f)) % 72 + 72) % 72;
 			for (auto* vn : vns) {
-				auto& rd = vn->GetValueNodeRuntimeData();
-				auto* assoc = rd.associatedObject.get();
+				auto* assoc = vn->associatedObject.get();
 				if (logged++ < 30)
-					logger::info("SpellHuetoo: value node '{}' value={} flags={} associated={} '{}'", vn->name.c_str() ? vn->name.c_str() : "", rd.value,
-						static_cast<int>(rd.flags), static_cast<const void*>(assoc), assoc && assoc->name.c_str() ? assoc->name.c_str() : "");
+					logger::info("SpellHuetoo: value node '{}' value={} flags={} associated={} '{}'", vn->name.c_str() ? vn->name.c_str() : "", vn->value,
+						static_cast<int>(vn->flags), static_cast<const void*>(assoc), assoc && assoc->name.c_str() ? assoc->name.c_str() : "");
 				if (!assoc) continue;
 				std::string nm = assoc->name.c_str() ? assoc->name.c_str() : "";
 				for (auto& ch : nm) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -839,7 +838,7 @@ namespace effects
 					it = clones.emplace(key, RE::NiPointer<RE::BSMasterParticleSystem>(c)).first;
 				}
 				if (it->second && it->second.get() != assoc) {
-					rd.associatedObject = it->second;
+					vn->associatedObject = it->second;
 					logger::info("SpellHuetoo: impact now uses the private splash copy for {} deg", step * 5);
 				}
 			}
