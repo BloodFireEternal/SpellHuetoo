@@ -1,4 +1,6 @@
+#include <cstring>
 #include "Effects.h"
+#include "Chain.h"
 #include "Config.h"
 #include "Forms.h"
 #include "Hue.h"
@@ -9,8 +11,6 @@
 // Per-caster, per-source recoloring of spell visuals. Nothing shared in the game data is edited:
 // projectile meshes get a cloned shader property, and lingering effects are recolored on their own
 // running instances. Search for TODO(verify): those names depend on your CommonLibSSE-NG version.
-
-namespace impact { void Tick(float deg); }
 
 namespace effects
 {
@@ -152,16 +152,16 @@ namespace effects
 		// RGBA colors. It is only touched when the values look sane, and always rebuilt from the originals.
 		std::map<const void*, std::array<float, 12>> g_pcBase;
 
-		void RecolorParticleColors(RE::NiAVObject* n, float deg)
+		void RecolorParticleColors(RE::NiAVObject* n, float deg, bool force = false)  // colors: 3 RGBA floats at +0x30 (checked against the stock impact file)
 		{
-			static const bool write = cfg::Flag("ParticleColors", false);  // layout still being verified from the log
+			static const bool write = cfg::Flag("ParticleColors", false);
 			if (!n) return;
 			if (auto* ps = netimmerse_cast<RE::NiParticleSystem*>(n)) {
 				for (auto& m : ps->GetParticleSystemRuntimeData().modifierList) {
 					if (!m) continue;
 					auto* rtti = m->GetRTTI();
 					if (!rtti || !rtti->GetName() || std::strcmp(rtti->GetName(), "BSPSysSimpleColorModifier") != 0) continue;
-					auto* col = reinterpret_cast<float*>(reinterpret_cast<std::uintptr_t>(m.get()) + 0x48);
+					auto* col = reinterpret_cast<float*>(reinterpret_cast<std::uintptr_t>(m.get()) + 0x30);
 					auto it = g_pcBase.find(m.get());
 					if (it == g_pcBase.end()) {
 						bool sane = true;
@@ -179,14 +179,14 @@ namespace effects
 							logger::info("SpellHue: particle color modifier raw floats from +0x30:{}", t);
 						}
 					}
-					if (!write) continue;
+					if (!write && !force) continue;
 					auto b = it->second;
 					for (int k = 0; k < 3; ++k) hue::RotateRGB(b[k * 4], b[k * 4 + 1], b[k * 4 + 2], deg);
 					for (int i = 0; i < 12; ++i) col[i] = b[i];
 				}
 			}
 			if (auto* node = n->AsNode())
-				for (auto& c : node->GetChildren()) RecolorParticleColors(c.get(), deg);
+				for (auto& c : node->GetChildren()) RecolorParticleColors(c.get(), deg, force);
 		}
 
 		void RecolorProjectileMesh(RE::NiAVObject* root, float deg)
@@ -209,18 +209,18 @@ namespace effects
 
 		// Effect roots that may grow children after they load (the fire "addon" particle systems attach a
 		// moment later). Keep them alive for a few seconds and re-apply their hue each tick.
-		struct Tracked { RE::NiPointer<RE::NiAVObject> root; float deg; Clock::time_point until; };
+		struct Tracked { RE::NiPointer<RE::NiAVObject> root; float deg; Clock::time_point until; bool dumped = false; };
 		std::vector<Tracked> g_tracked;
 		std::mutex g_trackedLock;
 
-		void TrackRoot(RE::NiAVObject* root, float deg)
+		void TrackRoot(RE::NiAVObject* root, float deg, int secs = 8)
 		{
 			if (!root || deg == 0.f) return;
 			std::scoped_lock lk(g_trackedLock);
 			for (auto& t : g_tracked)
-				if (t.root.get() == root) { t.deg = deg; t.until = Clock::now() + 8s; return; }
+				if (t.root.get() == root) { t.deg = deg; t.until = Clock::now() + std::chrono::seconds(secs); return; }
 			if (g_tracked.size() > 64) g_tracked.erase(g_tracked.begin());
-			g_tracked.push_back({ RE::NiPointer<RE::NiAVObject>(root), deg, Clock::now() + 8s });
+			g_tracked.push_back({ RE::NiPointer<RE::NiAVObject>(root), deg, Clock::now() + std::chrono::seconds(secs) });
 		}
 
 		float RecentCastHue()
@@ -296,7 +296,7 @@ namespace effects
 						logger::info("SpellHue: hazard model tree:");
 						DumpTree(r, 0, lines);
 					}
-					if (deg != 0.f) { RecolorProjectileMesh(r, deg); TrackRoot(r, deg); }
+					if (deg != 0.f) { RecolorProjectileMesh(r, deg); TrackRoot(r, deg, 45); }
 				}
 				return r;
 			}
@@ -774,90 +774,6 @@ namespace effects
 
 		std::map<const void*, int> g_particleSeen;
 
-		// Experiment: give each hued impact its own private copy of the shared preloaded splash particle system.
-		RE::BSParticleSystemManager* FindParticleManager(RE::NiAVObject* n, int depth = 0)
-		{
-			if (!n || depth > 6) return nullptr;
-			if (auto* m = netimmerse_cast<RE::BSParticleSystemManager*>(n)) return m;
-			if (auto* node = n->AsNode())
-				for (auto& c : node->GetChildren())
-					if (auto* r = FindParticleManager(c.get(), depth + 1)) return r;
-			return nullptr;
-		}
-
-		void FindValueNodes(RE::NiAVObject* n, std::vector<RE::BSValueNode*>& out, int depth = 0)
-		{
-			if (!n || depth > 12) return;
-			if (auto* v = netimmerse_cast<RE::BSValueNode*>(n)) out.push_back(v);
-			if (auto* node = n->AsNode())
-				for (auto& c : node->GetChildren()) FindValueNodes(c.get(), out, depth + 1);
-		}
-
-		// BSValueNode's extra fields (flags @+0, value @+4, associated particle system @+8 past the NiNode part)
-		struct ValueNodeView
-		{
-			std::uint8_t*                      flags;
-			std::uint32_t*                     value;
-			RE::NiPointer<RE::BSMasterParticleSystem>* assoc;
-		};
-		ValueNodeView ViewOf(RE::BSValueNode* vn)
-		{
-			auto* b = reinterpret_cast<std::uint8_t*>(&vn->GetValueNodeRuntimeData());
-			return { b, reinterpret_cast<std::uint32_t*>(b + 4), reinterpret_cast<RE::NiPointer<RE::BSMasterParticleSystem>*>(b + 8) };
-		}
-
-		void ImpactClone(RE::NiAVObject* root, float deg, int seen)
-		{
-			static const bool on = cfg::Flag("ImpactClone", true);
-			if (!on || !root || seen > 20) return;
-			std::vector<RE::BSValueNode*> vns;
-			FindValueNodes(root, vns);
-			static std::map<std::pair<const void*, int>, RE::NiPointer<RE::BSMasterParticleSystem>> clones;
-			static int logged = 0;
-			const int step = (static_cast<int>(std::lround(deg / 5.f)) % 72 + 72) % 72;
-			for (auto* vn : vns) {
-				const auto view = ViewOf(vn);
-				auto* assoc = view.assoc->get();
-				if (logged++ < 30)
-					logger::info("SpellHuetoo: value node '{}' value={} flags={} associated={} '{}'", vn->name.c_str() ? vn->name.c_str() : "", *view.value,
-						static_cast<int>(*view.flags), static_cast<const void*>(assoc), assoc && assoc->name.c_str() ? assoc->name.c_str() : "");
-				if (!assoc) continue;
-				std::string nm = assoc->name.c_str() ? assoc->name.c_str() : "";
-				for (auto& ch : nm) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-				if (nm.find("fireboltimpact") == std::string::npos) continue;  // first slice: the Flames/Fireball impact splash only
-				auto key = std::make_pair(static_cast<const void*>(assoc), step);
-				auto it = clones.find(key);
-				if (it == clones.end()) {
-					auto* c = static_cast<RE::BSMasterParticleSystem*>(assoc->Clone());
-					logger::info("SpellHuetoo: cloned splash system {} -> {}", static_cast<const void*>(assoc), static_cast<const void*>(c));
-					if (!c || c == assoc) continue;
-					auto& crd = c->GetMasterParticleSystemRuntimeData();
-					auto& ord = assoc->GetMasterParticleSystemRuntimeData();
-					int same = 0, total = 0;
-					for (size_t i = 0; i < crd.particles.size() && i < ord.particles.size(); ++i) {
-						auto* a = crd.particles[i];
-						auto* b = ord.particles[i];
-						if (!a || !b) continue;
-						++total;
-						auto* pa = util::ShaderPropOf(a);
-						auto* pb = util::ShaderPropOf(b);
-						if (pa == pb) ++same;
-						if (auto* fxa = netimmerse_cast<RE::BSEffectShaderProperty*>(pa); fxa && pa != pb) ApplyShaderHue(fxa, deg);
-					}
-					logger::info("SpellHuetoo: clone has {} particle systems, {} still share the original's shader", total, same);
-					if (auto* mgr = FindParticleManager(RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0])) {
-						mgr->AttachChild(c, true);
-						logger::info("SpellHuetoo: clone attached to the particle manager");
-					}
-					it = clones.emplace(key, RE::NiPointer<RE::BSMasterParticleSystem>(c)).first;
-				}
-				if (it->second && it->second.get() != assoc) {
-					*view.assoc = it->second;
-					logger::info("SpellHuetoo: impact now uses the private splash copy for {} deg", step * 5);
-				}
-			}
-		}
-
 		void RecolorTempNode(RE::NiAVObject* root, const char* what)
 		{
 			const float deg = RecentCastHue();
@@ -881,7 +797,6 @@ namespace effects
 				if (n++ < 12) logger::info("SpellHue: {} set to {} deg", what, deg);
 			}
 			RecolorProjectileMesh(root, deg); TrackRoot(root, deg);
-			if (std::strcmp(what, "impact particle") == 0) ImpactClone(root, deg, seen);
 		}
 
 		void OnParticleEffect(RE::BSTempEffectParticle* pe) { if (pe) RecolorTempNode(pe->particleObject.get(), "impact particle"); }
@@ -919,6 +834,7 @@ namespace effects
 					if (deg != 0.f) {
 						std::scoped_lock lk(g_hitLock);
 						auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(e->spell);
+						chain::Describe(sp, "cast");
 						const bool held = sp && sp->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
 						if (g_cast.until <= Clock::now()) g_wantSnapshot = true;  // a fresh cast: note which fire already exists
 						g_cast = { deg, Clock::now() + (held ? 12s : 4s) };
@@ -975,6 +891,8 @@ namespace effects
 		std::set<const void*> g_knownFire;  // fire meshes that existed when the cast began (braziers, campfires...)
 		bool g_snapshotMode = false;
 		float g_scanRadius = 3500.f;   // only meshes this close to the scan centre are touched
+		bool g_mpsRestore = false;     // true: put the shared fire-spell particle pieces back to normal
+		bool g_mpsDirty = false;
 		bool g_ignoreKnown = false;    // true: don't skip meshes seen before (used near our own impacts)
 
 		void ScanNode(RE::NiAVObject* n, const RE::NiPoint3& center, float deg, int depth, int& budget)
@@ -993,7 +911,9 @@ namespace effects
 					} else if (g_ignoreKnown || !g_knownFire.contains(g)) {
 						g_knownFire.insert(g);  // new since the snapshot: it came with this cast / preview
 						static int logged = 0;
-						if (logged++ < 80) {
+						const std::string nm = g->name.c_str() ? g->name.c_str() : "";
+						const bool noise = nm.find("Marker") != std::string::npos || nm.find("Blood") != std::string::npos;
+						if (!noise && logged++ < 400) {
 							std::string tex;
 							if (fx)
 								if (auto* mat = fx->GetBaseMaterial(); mat && mat->GetType() == RE::BSShaderMaterial::Type::kEffect) {
@@ -1010,8 +930,60 @@ namespace effects
 					}
 				}
 			}
-			if (auto* node = n->AsNode())
+			if (auto* node = n->AsNode()) {
+				if (!g_snapshotMode) {
+					const char* rn = node->GetRTTI() ? node->GetRTTI()->GetName() : "";
+					if (rn && (std::strstr(rn, "Master") || std::strstr(rn, "ParticleSystemManager"))) {
+						static int seen = 0;
+						auto* mps = netimmerse_cast<RE::BSMasterParticleSystem*>(node);
+						if (seen++ < 60)
+							logger::info("SpellHue: particle node '{}' [{}] children={} particles={}", node->name.c_str() ? node->name.c_str() : "", rn,
+								node->GetChildren().size(), mps ? mps->GetMasterParticleSystemRuntimeData().particles.size() : 0u);
+						std::string lowName = node->name.c_str() ? node->name.c_str() : "";
+						for (auto& ch : lowName) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+						const bool ours = lowName.find("fireboltimpact") != std::string::npos || lowName.find("mpsfirelg01") != std::string::npos ||
+							lowName.find("fireball") != std::string::npos || lowName.find("fireboltfire") != std::string::npos;
+						bool near = false;
+						if (mps && !g_mpsRestore && deg != 0.f)
+							for (auto& e : mps->GetMasterParticleSystemRuntimeData().emitterObjs) {
+								if (!e) continue;
+								const auto dd = e->world.translate - center;
+								if (dd.x * dd.x + dd.y * dd.y + dd.z * dd.z < g_scanRadius * g_scanRadius) { near = true; break; }
+							}
+						if (near) {
+							static std::set<std::string> seenNear;
+							if (seenNear.insert(lowName).second) logger::info("SpellHue: spell fire is using particle system '{}'", node->name.c_str());
+						}
+						const bool isTorchy = lowName.find("torch") != std::string::npos || lowName.find("candle") != std::string::npos ||
+							lowName.find("static") != std::string::npos || lowName.find("oil") != std::string::npos;
+						if (mps && ((ours || (near && !isTorchy)) || g_mpsRestore) && (deg != 0.f || g_mpsRestore)) {
+							static int plog = 0;
+							for (auto* p : mps->GetMasterParticleSystemRuntimeData().particles) {
+								if (!p) continue;
+								auto* fxp = netimmerse_cast<RE::BSEffectShaderProperty*>(util::ShaderPropOf(p));
+								if (!fxp) continue;
+								if (g_mpsRestore) {
+									if (g_applied.contains(fxp)) ApplyShaderHue(fxp, 0.f);
+									RecolorParticleColors(p, 0.f, true);
+								} else {
+									ApplyShaderHue(fxp, deg);
+									RecolorParticleColors(p, deg, true);
+									g_mpsDirty = true;
+									if (plog++ < 40) {
+										std::string gp;
+										if (auto* mat = fxp->GetBaseMaterial(); mat && mat->GetType() == RE::BSShaderMaterial::Type::kEffect) {
+											auto* em = static_cast<RE::BSEffectShaderMaterial*>(mat);
+											gp = em->greyscaleTexturePath.c_str() ? em->greyscaleTexturePath.c_str() : "";
+										}
+										logger::info("SpellHue: recolored '{}' piece '{}' grey now '{}'", node->name.c_str(), p->name.c_str() ? p->name.c_str() : "", gp);
+									}
+								}
+							}
+						}
+					}
+				}
 				for (auto& c : node->GetChildren()) ScanNode(c.get(), center, deg, depth + 1, budget);
+			}
 		}
 
 		// Remember every fire mesh near the player right now, so the scan after a cast only touches
@@ -1047,6 +1019,25 @@ namespace effects
 			}
 			for (auto& t : todo)
 				if (t.root) RecolorProjectileMesh(t.root.get(), t.deg);
+			// diagnostics: what does an impact/ground root look like half a second after it loaded?
+			static int dumps = 0;
+			for (auto& t : todo) {
+				if (!t.root || dumps >= 6 || t.until - Clock::now() > 7500ms || t.until - Clock::now() < 7000ms) continue;
+				std::scoped_lock lk(g_trackedLock);
+				for (auto& g : g_tracked)
+					if (g.root.get() == t.root.get() && !g.dumped) {
+						g.dumped = true;
+						++dumps;
+						auto* pc = RE::PlayerCharacter::GetSingleton();
+						const auto p = t.root->world.translate;
+						const auto q = pc ? pc->GetPosition() : RE::NiPoint3{};
+						logger::info("SpellHue: tracked root '{}' at ({:.0f},{:.0f},{:.0f}) player ({:.0f},{:.0f},{:.0f}) parent '{}'",
+							t.root->name.c_str() ? t.root->name.c_str() : "", p.x, p.y, p.z, q.x, q.y, q.z,
+							t.root->parent && t.root->parent->name.c_str() ? t.root->parent->name.c_str() : "none");
+						int lines = 0;
+						DumpTree(t.root.get(), 0, lines);
+					}
+			}
 		}
 
 		void ScanScene()
@@ -1064,10 +1055,23 @@ namespace effects
 					std::scoped_lock lk(g_trackedLock);
 					for (auto it = g_tracked.rbegin(); it != g_tracked.rend() && todo.size() < 3; ++it) todo.push_back(*it);
 				}
-				if (todo.empty()) return;
+				if (todo.empty()) {
+					if (g_mpsDirty) {
+						g_mpsDirty = false;
+						g_mpsRestore = true;
+						g_scanRadius = 1e9f;
+						auto* ssn1 = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
+						int budget = 60000;
+						if (ssn1) ScanNode(ssn1, RE::NiPoint3{}, 0.f, 0, budget);
+						g_scanRadius = 3500.f;
+						g_mpsRestore = false;
+						logger::info("SpellHue: fire-spell particle pieces restored");
+					}
+					return;
+				}
 				auto* ssn0 = RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0];
 				if (!ssn0) return;
-				g_scanRadius = 250.f;
+				g_scanRadius = 450.f;
 				g_ignoreKnown = true;
 				for (auto& t : todo) {
 					if (!t.root) continue;
@@ -1134,12 +1138,11 @@ namespace effects
 				for (;;) {
 					std::this_thread::sleep_for(100ms);
 					static const bool sceneScan = cfg::Flag("SceneScan", true);
-					const bool scan = sceneScan && (++tick % 3 == 0);
+					const bool scan = sceneScan && (++tick % 2 == 0);
 					if (auto* t = SKSE::GetTaskInterface())
 						t->AddTask([scan] {
 							SweepAll();
 							ProcessTracked();
-							impact::Tick(RecentCastHue());
 							if (sceneScan && g_wantSnapshot.exchange(false)) SnapshotFire();
 							if (scan) ScanScene();
 						});

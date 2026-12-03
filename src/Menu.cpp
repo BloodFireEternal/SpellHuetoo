@@ -4,6 +4,7 @@
 #include <string>
 #include "Config.h"
 #include "Effects.h"
+#include "Chain.h"
 #include "Forms.h"
 #include "Hue.h"
 #include "Items.h"
@@ -381,7 +382,10 @@ namespace menus
 		{
 			if (!InSpellMenu()) return -1.f;  // not in a spell menu
 			auto* sp = SelectedSpell();
-			if (sp) return hue::Get(hue::kPlayerId, sp->GetFormID());
+			if (sp) {
+				chain::Describe(sp, "highlighted in the menu");
+				return hue::Get(hue::kPlayerId, sp->GetFormID());
+			}
 			auto* sh = SelectedShout();
 			return sh ? hue::Get(hue::kPlayerId, sh->GetFormID()) : 0.f;
 		}
