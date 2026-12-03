@@ -793,6 +793,19 @@ namespace effects
 				for (auto& c : node->GetChildren()) FindValueNodes(c.get(), out, depth + 1);
 		}
 
+		// BSValueNode's extra fields (flags @+0, value @+4, associated particle system @+8 past the NiNode part)
+		struct ValueNodeView
+		{
+			std::uint8_t*                      flags;
+			std::uint32_t*                     value;
+			RE::NiPointer<RE::BSMasterParticleSystem>* assoc;
+		};
+		ValueNodeView ViewOf(RE::BSValueNode* vn)
+		{
+			auto* b = reinterpret_cast<std::uint8_t*>(&vn->GetValueNodeRuntimeData());
+			return { b, reinterpret_cast<std::uint32_t*>(b + 4), reinterpret_cast<RE::NiPointer<RE::BSMasterParticleSystem>*>(b + 8) };
+		}
+
 		void ImpactClone(RE::NiAVObject* root, float deg, int seen)
 		{
 			static const bool on = cfg::Flag("ImpactClone", true);
@@ -803,10 +816,11 @@ namespace effects
 			static int logged = 0;
 			const int step = (static_cast<int>(std::lround(deg / 5.f)) % 72 + 72) % 72;
 			for (auto* vn : vns) {
-				auto* assoc = vn->associatedObject.get();
+				const auto view = ViewOf(vn);
+				auto* assoc = view.assoc->get();
 				if (logged++ < 30)
-					logger::info("SpellHuetoo: value node '{}' value={} flags={} associated={} '{}'", vn->name.c_str() ? vn->name.c_str() : "", vn->value,
-						static_cast<int>(vn->flags), static_cast<const void*>(assoc), assoc && assoc->name.c_str() ? assoc->name.c_str() : "");
+					logger::info("SpellHuetoo: value node '{}' value={} flags={} associated={} '{}'", vn->name.c_str() ? vn->name.c_str() : "", *view.value,
+						static_cast<int>(*view.flags), static_cast<const void*>(assoc), assoc && assoc->name.c_str() ? assoc->name.c_str() : "");
 				if (!assoc) continue;
 				std::string nm = assoc->name.c_str() ? assoc->name.c_str() : "";
 				for (auto& ch : nm) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -838,7 +852,7 @@ namespace effects
 					it = clones.emplace(key, RE::NiPointer<RE::BSMasterParticleSystem>(c)).first;
 				}
 				if (it->second && it->second.get() != assoc) {
-					vn->associatedObject = it->second;
+					*view.assoc = it->second;
 					logger::info("SpellHuetoo: impact now uses the private splash copy for {} deg", step * 5);
 				}
 			}
