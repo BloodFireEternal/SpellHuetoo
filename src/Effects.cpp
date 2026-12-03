@@ -1059,7 +1059,7 @@ namespace effects
 				std::vector<Tracked> todo;
 				{
 					std::scoped_lock lk(g_trackedLock);
-					for (auto it = g_tracked.rbegin(); it != g_tracked.rend() && todo.size() < 3; ++it) todo.push_back(*it);
+					for (auto it = g_tracked.rbegin(); it != g_tracked.rend() && todo.size() < 1; ++it) todo.push_back(*it);
 				}
 				if (todo.empty()) {
 					if (g_mpsDirty) {
