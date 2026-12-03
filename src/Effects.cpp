@@ -774,6 +774,77 @@ namespace effects
 
 		std::map<const void*, int> g_particleSeen;
 
+		// Experiment: give each hued impact its own private copy of the shared preloaded splash particle system.
+		RE::BSParticleSystemManager* FindParticleManager(RE::NiAVObject* n, int depth = 0)
+		{
+			if (!n || depth > 6) return nullptr;
+			if (auto* m = netimmerse_cast<RE::BSParticleSystemManager*>(n)) return m;
+			if (auto* node = n->AsNode())
+				for (auto& c : node->GetChildren())
+					if (auto* r = FindParticleManager(c.get(), depth + 1)) return r;
+			return nullptr;
+		}
+
+		void FindValueNodes(RE::NiAVObject* n, std::vector<RE::BSValueNode*>& out, int depth = 0)
+		{
+			if (!n || depth > 12) return;
+			if (auto* v = netimmerse_cast<RE::BSValueNode*>(n)) out.push_back(v);
+			if (auto* node = n->AsNode())
+				for (auto& c : node->GetChildren()) FindValueNodes(c.get(), out, depth + 1);
+		}
+
+		void ImpactClone(RE::NiAVObject* root, float deg, int seen)
+		{
+			static const bool on = cfg::Flag("ImpactClone", true);
+			if (!on || !root || seen > 20) return;
+			std::vector<RE::BSValueNode*> vns;
+			FindValueNodes(root, vns);
+			static std::map<std::pair<const void*, int>, RE::NiPointer<RE::BSMasterParticleSystem>> clones;
+			static int logged = 0;
+			const int step = (static_cast<int>(std::lround(deg / 5.f)) % 72 + 72) % 72;
+			for (auto* vn : vns) {
+				auto& rd = vn->GetValueNodeRuntimeData();
+				auto* assoc = rd.associatedObject.get();
+				if (logged++ < 30)
+					logger::info("SpellHuetoo: value node '{}' value={} flags={} associated={} '{}'", vn->name.c_str() ? vn->name.c_str() : "", rd.value,
+						static_cast<int>(rd.flags), static_cast<const void*>(assoc), assoc && assoc->name.c_str() ? assoc->name.c_str() : "");
+				if (!assoc) continue;
+				std::string nm = assoc->name.c_str() ? assoc->name.c_str() : "";
+				for (auto& ch : nm) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+				if (nm.find("fireboltimpact") == std::string::npos) continue;  // first slice: the Flames/Fireball impact splash only
+				auto key = std::make_pair(static_cast<const void*>(assoc), step);
+				auto it = clones.find(key);
+				if (it == clones.end()) {
+					auto* c = static_cast<RE::BSMasterParticleSystem*>(assoc->Clone());
+					logger::info("SpellHuetoo: cloned splash system {} -> {}", static_cast<const void*>(assoc), static_cast<const void*>(c));
+					if (!c || c == assoc) continue;
+					auto& crd = c->GetMasterParticleSystemRuntimeData();
+					auto& ord = assoc->GetMasterParticleSystemRuntimeData();
+					int same = 0, total = 0;
+					for (size_t i = 0; i < crd.particles.size() && i < ord.particles.size(); ++i) {
+						auto* a = crd.particles[i];
+						auto* b = ord.particles[i];
+						if (!a || !b) continue;
+						++total;
+						auto* pa = util::ShaderPropOf(a);
+						auto* pb = util::ShaderPropOf(b);
+						if (pa == pb) ++same;
+						if (auto* fxa = netimmerse_cast<RE::BSEffectShaderProperty*>(pa); fxa && pa != pb) ApplyShaderHue(fxa, deg);
+					}
+					logger::info("SpellHuetoo: clone has {} particle systems, {} still share the original's shader", total, same);
+					if (auto* mgr = FindParticleManager(RE::BSShaderManager::State::GetSingleton().shadowSceneNode[0])) {
+						mgr->AttachChild(c, true);
+						logger::info("SpellHuetoo: clone attached to the particle manager");
+					}
+					it = clones.emplace(key, RE::NiPointer<RE::BSMasterParticleSystem>(c)).first;
+				}
+				if (it->second && it->second.get() != assoc) {
+					rd.associatedObject = it->second;
+					logger::info("SpellHuetoo: impact now uses the private splash copy for {} deg", step * 5);
+				}
+			}
+		}
+
 		void RecolorTempNode(RE::NiAVObject* root, const char* what)
 		{
 			const float deg = RecentCastHue();
@@ -797,6 +868,7 @@ namespace effects
 				if (n++ < 12) logger::info("SpellHue: {} set to {} deg", what, deg);
 			}
 			RecolorProjectileMesh(root, deg); TrackRoot(root, deg);
+			if (std::strcmp(what, "impact particle") == 0) ImpactClone(root, deg, seen);
 		}
 
 		void OnParticleEffect(RE::BSTempEffectParticle* pe) { if (pe) RecolorTempNode(pe->particleObject.get(), "impact particle"); }
