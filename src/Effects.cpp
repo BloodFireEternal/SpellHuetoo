@@ -934,6 +934,22 @@ namespace effects
 				if (!g_snapshotMode) {
 					const char* rn = node->GetRTTI() ? node->GetRTTI()->GetName() : "";
 					if (rn && (std::strstr(rn, "Master") || std::strstr(rn, "ParticleSystemManager"))) {
+						if (std::strstr(rn, "ParticleSystemManager")) {
+							// FEASIBILITY TEST: is the pool particle system (ADDN index 1009 from SpellHuePool.esp) loaded?
+							static bool poolSaid = false;
+							if (!poolSaid) {
+								poolSaid = true;
+								auto* pm = static_cast<RE::BSParticleSystemManager*>(node);
+								const bool ok = pm->IsValidMasterParticleSystem(1009);
+								auto* pool = ok ? pm->GetMasterParticleSystemAt(1009) : nullptr;
+								logger::info("SpellHue: POOL TEST particle system 1009 valid={} ptr={}", ok, (void*)pool);
+								if (pool) logger::info("SpellHue: POOL TEST name='{}' particles={}", pool->name.c_str() ? pool->name.c_str() : "",
+									pool->GetMasterParticleSystemRuntimeData().particles.size());
+								const bool g = palette::WriteRotatedAs("textures\\effects\\gradients\\GradFireExplosion.dds", 250.f,
+									"Textures\\effects\\gradients\\SH_h250_FireExplo.dds");
+								logger::info("SpellHue: POOL TEST gradient copy {}", g ? "written" : "FAILED");
+							}
+						}
 						static int seen = 0;
 						auto* mps = netimmerse_cast<RE::BSMasterParticleSystem*>(node);
 						if (seen++ < 60)
