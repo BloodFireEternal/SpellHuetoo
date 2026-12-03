@@ -15,4 +15,7 @@ namespace palette
 	// the path to use in place of the original (same style as `path`), or "" on failure. Used for effect
 	// shaders that start by loading their textures by name.
 	std::string WriteRotated(const char* path, float deg);
+
+	// Writes a hue-rotated copy of `srcPath` to Data\<outRelUnderData> (any name). Returns false on failure.
+	bool WriteRotatedAs(const char* srcPath, float deg, const char* outRelUnderData);
 }

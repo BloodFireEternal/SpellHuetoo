@@ -10,6 +10,8 @@
 // projectile meshes get a cloned shader property, and lingering effects are recolored on their own
 // running instances. Search for TODO(verify): those names depend on your CommonLibSSE-NG version.
 
+namespace impact { void Tick(float deg); }
+
 namespace effects
 {
 	namespace
@@ -1052,6 +1054,7 @@ namespace effects
 						t->AddTask([scan] {
 							SweepAll();
 							ProcessTracked();
+							impact::Tick(RecentCastHue());
 							if (sceneScan && g_wantSnapshot.exchange(false)) SnapshotFire();
 							if (scan) ScanScene();
 						});

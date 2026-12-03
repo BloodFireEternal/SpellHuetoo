@@ -319,4 +319,37 @@ namespace palette
 		logger::info("SpellHue: wrote {} deg texture copy '{}' ({}x{})", step * 5, file, w, h);
 		return result;
 	}
+
+	bool WriteRotatedAs(const char* srcPath, float deg, const char* outRelUnderData)
+	{
+		const int step = (static_cast<int>(std::lround(deg / 5.f)) % 72 + 72) % 72;
+		std::vector<Rgba> px;
+		std::uint32_t w = 0, h = 0;
+		if (!Load(srcPath, px, w, h) || !w || !h) { logger::info("SpellHue: could not read '{}' for a copy", srcPath); return false; }
+		for (auto& p : px) {
+			float r = p.r / 255.f, g = p.g / 255.f, b = p.b / 255.f;
+			hue::RotateRGB(r, g, b, step * 5.f);
+			auto q = [](float v) { return static_cast<std::uint8_t>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); };
+			p.r = q(r); p.g = q(g); p.b = q(b);
+		}
+		std::error_code ec;
+		std::filesystem::path file = std::filesystem::path("Data") / outRelUnderData;
+		std::filesystem::create_directories(file.parent_path(), ec);
+		std::ofstream out(file, std::ios::binary | std::ios::trunc);
+		if (!out) { logger::info("SpellHue: could not write '{}'", file.string()); return false; }
+		std::uint8_t hd[128]{};
+		auto put = [&](int o, std::uint32_t v) { for (int i = 0; i < 4; ++i) hd[o + i] = static_cast<std::uint8_t>(v >> (8 * i)); };
+		std::memcpy(hd, "DDS ", 4);
+		put(4, 124); put(8, 0x100F); put(12, h); put(16, w); put(20, w * 4);
+		put(76, 32); put(80, 0x41); put(88, 32);
+		put(92, 0x00FF0000); put(96, 0x0000FF00); put(100, 0x000000FF); put(104, 0xFF000000);
+		put(108, 0x1000);
+		out.write(reinterpret_cast<const char*>(hd), 128);
+		std::vector<std::uint8_t> row(static_cast<size_t>(w) * h * 4);
+		for (size_t i = 0; i < px.size(); ++i) {
+			row[i * 4 + 0] = px[i].b; row[i * 4 + 1] = px[i].g; row[i * 4 + 2] = px[i].r; row[i * 4 + 3] = px[i].a;
+		}
+		out.write(reinterpret_cast<const char*>(row.data()), static_cast<std::streamsize>(row.size()));
+		return true;
+	}
 }
